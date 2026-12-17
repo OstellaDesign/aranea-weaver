@@ -1,0 +1,31 @@
+# Build Aranea Weaver on Windows
+
+Use x64 Visual Studio Developer PowerShell with MSVC, the Windows SDK, CMake 3.24 or newer, and Ninja. Extract `aranea-dependency-source.zip` and follow its README to build the reviewed Qt 6.12.1 static SDK.
+
+From this repository, set `$qt` to the installed SDK folder and run the following commands.
+
+```powershell
+$qt = 'C:/path/to/static-qt-sdk'
+$stb = (Resolve-Path -LiteralPath 'third_party/stb').Path
+cmake -S sources/FERRUM/COMPLETE/aranea -B build/onefile -G Ninja `
+  -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+  -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF `
+  -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF `
+  "-DCMAKE_PREFIX_PATH=$qt" `
+  "-DQt6_DIR=$qt/lib/cmake/Qt6" `
+  "-DARMISTICE_STB_INCLUDE_DIR=$stb" `
+  -DARANEA_STATIC=ON `
+  -DARMISTICE_PORTABLE_DEFAULT=ON `
+  -DARMISTICE_CORE_RESOURCE_PROFILE=EXTERNAL `
+  -DARMISTICE_CANONICAL_PATH_FALLBACK=OFF `
+  -DARMISTICE_PUBLISH_ARTIFACTS=OFF `
+  -DARMISTICE_PUBLIC_BUILD_PATHS=ON `
+  -DARMISTICE_MIND=OFF `
+  -DARMISTICE_DIFFUSION=OFF `
+  -DBUILD_TESTING=ON
+cmake --build build/onefile
+ctest --test-dir build/onefile --output-on-failure --no-tests=error
+```
+
+The release profile produces `build/onefile/aranea.exe`. Its portable settings, logs, and exports live in the `data` folder next to the executable. The geometry test builds each web family and checks its output for completion, valid coordinates, and bounds. Test canvas rendering and PNG export separately on Windows.
