@@ -1,16 +1,8 @@
 /*
  * WEB CANVAS -- Silk rendering implementation
  *
- * Rendering pipeline (per thread, 3 passes):
- *   Pass 1: BLOOM  -- wide (4x width), very low alpha, additive
- *   Pass 2: HAZE   -- medium (2x width), low alpha, iridescent hue shift
- *   Pass 3: CORE   -- thin (1x width), full alpha, fresnel endpoint fade
- *
- * Additional effects:
- *   - Time-based shimmer: sin(time * freq + threadAngle) modulates alpha
- *   - Iridescence: thread angle maps to subtle hue rotation (thin-film optics)
- *   - Fresnel fade: threads taper to transparency at endpoints
- *   - Dewdrop refraction: bright core + offset highlight + soft halo
+ * The widget and PNG export share a Qt raster painter. Three thread passes
+ * build the additive bloom and iridescent haze beneath the tapered core.
  *
  * ARMISTICE Protocol // RETICULUM // THE WEB
  * AUTHOR: Star Seeker
@@ -19,56 +11,58 @@
 #include "web_canvas.h"
 #include "spider_glyph.h"
 
-#ifdef _WIN32
-#include <windows.h>
-#endif
-#include <GL/gl.h>
-
 #include <QImage>
-#include <cmath>
-#include <algorithm>
+#include <QLinearGradient>
+#include <QPainter>
+#include <QSaveFile>
+#include <QTransform>
+#include <QtMath>
 
-static constexpr float PI = 3.14159265358979f;
+#include <algorithm>
+#include <cmath>
+
+namespace {
+constexpr float PI = 3.14159265358979f;
+constexpr qreal VIEW_SCALE = 1.15;
+const QColor BACKGROUND(5, 4, 4); // STYGIAN
+
+QColor silkColor(float r, float g, float b, float alpha)
+{
+    return QColor::fromRgbF(r, g, b, std::clamp(alpha, 0.0f, 1.0f));
+}
+
+QLineF projectThread(const QTransform &view, const Thread &thread)
+{
+    return view.map(QLineF(thread.x1, thread.y1, thread.x2, thread.y2));
+}
+
+void drawDot(QPainter &painter, const QPointF &center, qreal diameter, const QColor &color)
+{
+    painter.setBrush(color);
+    painter.drawEllipse(center, diameter / 2.0, diameter / 2.0);
+}
+}
 
 WebCanvas::WebCanvas(QWidget *parent)
-    : QOpenGLWidget(parent)
+    : QWidget(parent)
 {
     setMinimumSize(300, 300);
+    setAttribute(Qt::WA_OpaquePaintEvent);
     m_clock.start();
-
-    /* Shimmer timer: repaint at ~30fps for silk animation.
-     * Deferred start — timer begins only after initializeGL() has been called,
-     * otherwise update() triggers paintGL() on a null GL context → crash. */
     m_shimmerTimer.setInterval(33);
     connect(&m_shimmerTimer, &QTimer::timeout, this, [this]() { update(); });
-    // m_shimmerTimer.start() is called in initializeGL()
 }
 
-WebCanvas::~WebCanvas() {
-    if (m_spiderTex) {
-        makeCurrent();
-        glDeleteTextures(1, &m_spiderTex);
-        doneCurrent();
-    }
-}
-
-void WebCanvas::initializeGL()
+void WebCanvas::showEvent(QShowEvent *event)
 {
-    initializeOpenGLFunctions();
-    glEnable(GL_BLEND);
-    glEnable(GL_LINE_SMOOTH);
-
-    /* GL context is now valid — safe to start the shimmer repaint timer */
-    if (!m_shimmerTimer.isActive())
-        m_shimmerTimer.start();
-    glHint(GL_LINE_SMOOTH_HINT, GL_NICEST);
-    glEnable(GL_POINT_SMOOTH);
-    glHint(GL_POINT_SMOOTH_HINT, GL_NICEST);
+    QWidget::showEvent(event);
+    m_shimmerTimer.start();
 }
 
-void WebCanvas::resizeGL(int w, int h)
+void WebCanvas::hideEvent(QHideEvent *event)
 {
-    glViewport(0, 0, w, h);
+    m_shimmerTimer.stop();
+    QWidget::hideEvent(event);
 }
 
 void WebCanvas::setWebState(const WebState *state)
@@ -80,246 +74,145 @@ void WebCanvas::setWebState(const WebState *state)
 void WebCanvas::setPrimaryColor(float r, float g, float b)
 {
     m_c1[0] = r; m_c1[1] = g; m_c1[2] = b;
-    m_spiderTexDirty = true;
+    m_spiderGlyph = QPixmap();
+    update();
 }
 
 void WebCanvas::setSecondaryColor(float r, float g, float b)
 {
     m_c2[0] = r; m_c2[1] = g; m_c2[2] = b;
+    update();
 }
 
-/* ================================================================ */
-/* MAIN PAINT                                                       */
-/* ================================================================ */
-
-void WebCanvas::paintGL()
+float WebCanvas::frameTime() const
 {
-    glClearColor(m_bg[0], m_bg[1], m_bg[2], 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
+    return m_clock.elapsed() / 1000.0f;
+}
 
-    if (!m_webState) return;
+void WebCanvas::paintEvent(QPaintEvent *)
+{
+    QPainter painter(this);
+    paintScene(painter, size(), frameTime());
+}
 
-    float time = m_clock.elapsed() / 1000.0f;
+void WebCanvas::paintScene(QPainter &painter, const QSize &size, float time)
+{
+    painter.fillRect(QRect(QPoint(), size), BACKGROUND);
+    if (!m_webState || size.isEmpty()) return;
 
-    /* Orthographic projection with aspect correction */
-    float aspect = (float)width() / (float)height();
-    float sx = m_viewScale, sy = m_viewScale;
-    if (aspect > 1.0f) sx *= aspect;
-    else sy /= aspect;
+    painter.setRenderHint(QPainter::Antialiasing);
+    const qreal scale = std::min(size.width(), size.height()) / (2.0 * VIEW_SCALE);
+    const QTransform view(scale, 0.0, 0.0, -scale, size.width() / 2.0, size.height() / 2.0);
+    QPen pen;
+    pen.setCapStyle(Qt::FlatCap);
 
-    glMatrixMode(GL_PROJECTION);
-    glLoadIdentity();
-    glOrtho(-sx, sx, -sy, sy, -1, 1);
-
-    glMatrixMode(GL_MODELVIEW);
-    glLoadIdentity();
-
-    /* === PASS 1: BLOOM (additive, wide, faint) === */
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE); /* Additive blending */
+    // Additive bloom and iridescent haze, layered over the entire web.
+    painter.setCompositionMode(QPainter::CompositionMode_Plus);
     for (const auto &t : m_webState->threads) {
         float r, g, b;
         threadColor(t, &r, &g, &b);
-
-        /* Bloom: wide line, very faint */
-        float bloomWidth = t.width * 4.5f;
-        float bloomAlpha = t.alpha * 0.06f;
-
-        /* Shimmer modulation on capture threads */
+        float alpha = t.alpha * 0.06f;
         if (t.type == ThreadType::CAPTURE) {
-            float angle = atan2f(t.y2 - t.y1, t.x2 - t.x1);
-            float shimmer = 0.5f + 0.5f * sinf(time * 1.7f + angle * 5.0f);
-            bloomAlpha *= (0.7f + shimmer * 0.6f);
+            const float angle = atan2f(t.y2 - t.y1, t.x2 - t.x1);
+            const float shimmer = 0.5f + 0.5f * sinf(time * 1.7f + angle * 5.0f);
+            alpha *= 0.7f + shimmer * 0.6f;
         }
-
-        glLineWidth(bloomWidth);
-        glColor4f(r, g, b, bloomAlpha);
-        glBegin(GL_LINES);
-        glVertex2f(t.x1, t.y1);
-        glVertex2f(t.x2, t.y2);
-        glEnd();
+        pen.setColor(silkColor(r, g, b, alpha));
+        pen.setWidthF(t.width * 4.5f);
+        painter.setPen(pen);
+        painter.drawLine(projectThread(view, t));
     }
 
-    /* === PASS 2: HAZE (additive, medium, iridescent) === */
     for (const auto &t : m_webState->threads) {
         float r, g, b;
         threadColor(t, &r, &g, &b);
-
-        /* Iridescence: shift hue based on thread angle (thin-film optics) */
-        float angle = atan2f(t.y2 - t.y1, t.x2 - t.x1);
-        float hueShift = sinf(angle * 3.0f + time * 0.3f) * 0.08f;
+        const float angle = atan2f(t.y2 - t.y1, t.x2 - t.x1);
+        const float hueShift = sinf(angle * 3.0f + time * 0.3f) * 0.08f;
         float ir, ig, ib;
         hsvShift(r, g, b, hueShift, &ir, &ig, &ib);
-
-        float hazeWidth = t.width * 2.2f;
-        float hazeAlpha = t.alpha * 0.15f;
-
-        glLineWidth(hazeWidth);
-        glColor4f(ir, ig, ib, hazeAlpha);
-        glBegin(GL_LINES);
-        glVertex2f(t.x1, t.y1);
-        glVertex2f(t.x2, t.y2);
-        glEnd();
+        pen.setColor(silkColor(ir, ig, ib, t.alpha * 0.15f));
+        pen.setWidthF(t.width * 2.2f);
+        painter.setPen(pen);
+        painter.drawLine(projectThread(view, t));
     }
 
-    /* === PASS 3: CORE (normal blend, thin, bright, fresnel) === */
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); /* Normal blending */
-    for (const auto &t : m_webState->threads) {
-        drawThreadSilk(t, time);
-    }
+    painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    for (const auto &t : m_webState->threads)
+        drawThreadSilk(painter, t, projectThread(view, t), time);
 
-    /* === DEWDROPS === */
-    for (const auto &d : m_webState->dewdrops) {
-        drawDewdropSilk(d, time);
-    }
-
-    /* === SPIDER === */
-    if (m_webState->spider.visible) {
-        drawSpider(m_webState->spider);
-    }
+    painter.setPen(Qt::NoPen);
+    for (const auto &droplet : m_webState->dewdrops)
+        drawDewdropSilk(painter, droplet, view, time);
+    if (m_webState->spider.visible)
+        drawSpider(painter, m_webState->spider, view);
 }
 
-/* ================================================================ */
-/* SILK THREAD (core pass)                                          */
-/* ================================================================ */
-
-void WebCanvas::drawThreadSilk(const Thread &t, float time)
+void WebCanvas::drawThreadSilk(QPainter &painter, const Thread &t, const QLineF &line, float time) const
 {
     float r, g, b;
     threadColor(t, &r, &g, &b);
-
     float baseAlpha = t.alpha;
-
-    /* Shimmer: time-varying alpha on capture, aux, and gumfoot threads */
     if (t.type == ThreadType::CAPTURE || t.type == ThreadType::AUX_SPIRAL ||
         t.type == ThreadType::GUMFOOT || t.type == ThreadType::KNOCKDOWN) {
-        float angle = atan2f(t.y2 - t.y1, t.x2 - t.x1);
-        float dist = sqrtf(t.x1 * t.x1 + t.y1 * t.y1);
-        /* Two frequencies: slow body wave + fast sparkle */
-        float wave = sinf(time * 0.9f + angle * 4.0f + dist * 8.0f);
-        float sparkle = sinf(time * 4.7f + dist * 20.0f);
-        baseAlpha *= (0.75f + 0.20f * wave + 0.05f * sparkle);
+        const float angle = atan2f(t.y2 - t.y1, t.x2 - t.x1);
+        const float dist = sqrtf(t.x1 * t.x1 + t.y1 * t.y1);
+        const float wave = sinf(time * 0.9f + angle * 4.0f + dist * 8.0f);
+        const float sparkle = sinf(time * 4.7f + dist * 20.0f);
+        baseAlpha *= 0.75f + 0.20f * wave + 0.05f * sparkle;
     }
 
-    /* Draw the thread as multiple short segments with fresnel fade */
-    int segs = 6;
-    float dx = t.x2 - t.x1, dy = t.y2 - t.y1;
-
-    glLineWidth(t.width * 1.0f);
-    glBegin(GL_LINE_STRIP);
-    for (int i = 0; i <= segs; i++) {
-        float frac = (float)i / (float)segs;
-
-        /* Fresnel: fade at both endpoints */
-        float fade = fresnelFade(t.x1, t.y1, t.x2, t.y2, frac);
-
-        float px = t.x1 + dx * frac;
-        float py = t.y1 + dy * frac;
-
-        glColor4f(r, g, b, baseAlpha * fade);
-        glVertex2f(px, py);
+    // The same seven samples of sin(pi * t)^0.3 that tapered the original strip.
+    static const float fade[] = {0.01f, powf(0.5f, 0.3f), powf(sqrtf(0.75f), 0.3f),
+                                 1.0f, powf(sqrtf(0.75f), 0.3f), powf(0.5f, 0.3f), 0.01f};
+    const QColor core = silkColor(r, g, b, baseAlpha).toRgb();
+    const int alpha = core.alpha();
+    QLinearGradient gradient(line.p1(), line.p2());
+    QGradientStops stops;
+    stops.reserve(7);
+    for (int i = 0; i < 7; ++i) {
+        QColor color = core;
+        color.setAlpha(qRound(alpha * fade[i]));
+        stops.append({i / 6.0, color});
     }
-    glEnd();
+    gradient.setStops(stops);
+    painter.setPen(QPen(QBrush(gradient), t.width, Qt::SolidLine, Qt::FlatCap));
+    painter.drawLine(line);
 }
 
-/* ================================================================ */
-/* SILK DEWDROP (refraction effect)                                 */
-/* ================================================================ */
-
-void WebCanvas::drawDewdropSilk(const Dewdrop &d, float time)
+void WebCanvas::drawDewdropSilk(QPainter &painter, const Dewdrop &d,
+                               const QTransform &view, float time) const
 {
-    /* Layer 1: Soft halo (additive) */
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE);
-    glPointSize(d.size * 3.0f);
-    glColor4f(m_c1[0], m_c1[1], m_c1[2], d.alpha * 0.08f);
-    glBegin(GL_POINTS);
-    glVertex2f(d.x, d.y);
-    glEnd();
+    const QPointF center = view.map(QPointF(d.x, d.y));
+    painter.setCompositionMode(QPainter::CompositionMode_Plus);
+    drawDot(painter, center, d.size * 3.0, silkColor(m_c1[0], m_c1[1], m_c1[2], d.alpha * 0.08f));
 
-    /* Layer 2: Core droplet (normal blend) */
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glPointSize(d.size * 1.2f);
-
-    /* Subtle pulse */
-    float pulse = 0.85f + 0.15f * sinf(time * 2.3f + d.x * 10.0f + d.y * 7.0f);
-    glColor4f(m_c1[0] * pulse, m_c1[1] * pulse, m_c1[2] * pulse, d.alpha * 0.7f);
-    glBegin(GL_POINTS);
-    glVertex2f(d.x, d.y);
-    glEnd();
-
-    /* Layer 3: Specular highlight (bright white offset) */
-    float hlOff = d.size * 0.003f;
-    glPointSize(d.size * 0.5f);
-    glColor4f(1.0f, 1.0f, 1.0f, d.alpha * 0.4f * pulse);
-    glBegin(GL_POINTS);
-    glVertex2f(d.x - hlOff, d.y + hlOff);
-    glEnd();
+    painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    const float pulse = 0.85f + 0.15f * sinf(time * 2.3f + d.x * 10.0f + d.y * 7.0f);
+    drawDot(painter, center, d.size * 1.2,
+            silkColor(m_c1[0] * pulse, m_c1[1] * pulse, m_c1[2] * pulse, d.alpha * 0.7f));
+    const float offset = d.size * 0.003f;
+    const QPointF highlight = view.map(QPointF(d.x - offset, d.y + offset));
+    drawDot(painter, highlight, d.size * 0.5, silkColor(1.0f, 1.0f, 1.0f, d.alpha * 0.4f * pulse));
 }
 
-/* ================================================================ */
-/* SPIDER GLYPH (Bindu variant, rendered as GL texture)             */
-/* ================================================================ */
-
-void WebCanvas::rebuildSpiderTexture()
+void WebCanvas::drawSpider(QPainter &painter, const SpiderAgent &spider, const QTransform &view)
 {
-    /* Render the Bindu spider via QPainter, then upload as GL texture */
-    QColor spiderColor = QColor::fromRgbF(m_c1[0], m_c1[1], m_c1[2]);
-    QPixmap pix = Armistice::spiderGlyph(
-        m_spiderTexSize, spiderColor,
-        Armistice::SpiderVariant::BINDU, 270.0);
+    if (m_spiderGlyph.isNull()) {
+        m_spiderGlyph = Armistice::spiderGlyph(
+            128, silkColor(m_c1[0], m_c1[1], m_c1[2], 1.0f),
+            Armistice::SpiderVariant::BINDU, 270.0);
+    }
 
-    QImage img = pix.toImage().convertToFormat(QImage::Format_RGBA8888);
-
-    if (m_spiderTex == 0)
-        glGenTextures(1, &m_spiderTex);
-
-    glBindTexture(GL_TEXTURE_2D, m_spiderTex);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, img.width(), img.height(),
-                 0, GL_RGBA, GL_UNSIGNED_BYTE, img.constBits());
-    glBindTexture(GL_TEXTURE_2D, 0);
-
-    m_spiderTexDirty = false;
+    const QPointF center = view.map(QPointF(spider.x, spider.y));
+    constexpr qreal halfSize = 0.055;
+    const qreal radius = halfSize * view.m11();
+    painter.setCompositionMode(QPainter::CompositionMode_Plus);
+    drawDot(painter, center, halfSize * 60.0, silkColor(m_c1[0], m_c1[1], m_c1[2], 0.04f));
+    painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    const QRectF bounds(center.x() - radius, center.y() - radius, radius * 2, radius * 2);
+    painter.drawPixmap(bounds, m_spiderGlyph, m_spiderGlyph.rect());
 }
-
-void WebCanvas::drawSpider(const SpiderAgent &s)
-{
-    if (m_spiderTexDirty || m_spiderTex == 0)
-        rebuildSpiderTexture();
-
-    /* Quad half-size in world coordinates */
-    float sz = 0.055f;
-
-    /* Soft glow underneath (additive) */
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE);
-    glPointSize(sz * 60.0f);
-    glColor4f(m_c1[0], m_c1[1], m_c1[2], 0.04f);
-    glBegin(GL_POINTS);
-    glVertex2f(s.x, s.y);
-    glEnd();
-
-    /* Textured quad (normal blend, pre-multiplied alpha) */
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glEnable(GL_TEXTURE_2D);
-    glBindTexture(GL_TEXTURE_2D, m_spiderTex);
-    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-
-    glBegin(GL_QUADS);
-    glTexCoord2f(0.0f, 0.0f); glVertex2f(s.x - sz, s.y + sz);
-    glTexCoord2f(1.0f, 0.0f); glVertex2f(s.x + sz, s.y + sz);
-    glTexCoord2f(1.0f, 1.0f); glVertex2f(s.x + sz, s.y - sz);
-    glTexCoord2f(0.0f, 1.0f); glVertex2f(s.x - sz, s.y - sz);
-    glEnd();
-
-    glDisable(GL_TEXTURE_2D);
-    glBindTexture(GL_TEXTURE_2D, 0);
-}
-
-/* ================================================================ */
-/* COLOR HELPERS                                                    */
-/* ================================================================ */
 
 void WebCanvas::threadColor(const Thread &t, float *r, float *g, float *b) const
 {
@@ -378,18 +271,6 @@ void WebCanvas::threadColor(const Thread &t, float *r, float *g, float *b) const
     }
 }
 
-float WebCanvas::fresnelFade(float x1, float y1, float x2, float y2,
-                             float t) const
-{
-    /* Smooth fade at both endpoints of a thread.
-       Uses a raised cosine: peaks at center, fades at 0 and 1.
-       The exponent controls the fade sharpness.
-       f(t) = sin(pi*t)^0.3  -- gentle, silk-like taper */
-    float s = sinf(t * PI);
-    if (s <= 0.0f) return 0.01f; /* Never fully invisible */
-    return powf(s, 0.3f);
-}
-
 void WebCanvas::hsvShift(float inR, float inG, float inB,
                          float hueShift,
                          float *outR, float *outG, float *outB) const
@@ -414,18 +295,21 @@ void WebCanvas::hsvShift(float inR, float inG, float inB,
     *outB = std::max(0.0f, std::min(1.0f, *outB));
 }
 
-/* ================================================================ */
-/* PNG EXPORT                                                       */
-/* ================================================================ */
-
 bool WebCanvas::exportPng(const QString &path)
 {
-    /* grabFramebuffer() composites the QOpenGLWidget's internal FBO into a
-       QImage with correct device-pixel-ratio, row alignment, and orientation.
-       Doing glReadPixels directly is fragile: it ignores DPR on HiDPI
-       displays (half-size exports), and on some drivers reads stale back
-       buffer contents. Let Qt handle it. */
-    QImage img = grabFramebuffer();
-    if (img.isNull()) return false;
-    return img.save(path, "PNG");
+    if (size().isEmpty()) return false;
+    const qreal ratio = devicePixelRatioF();
+    QImage image(QSize(qCeil(width() * ratio), qCeil(height() * ratio)),
+                 QImage::Format_RGB32);
+    if (image.isNull()) return false;
+
+    image.setDevicePixelRatio(ratio);
+    image.fill(BACKGROUND);
+    {
+        QPainter painter(&image);
+        paintScene(painter, size(), frameTime());
+    }
+
+    QSaveFile file(path);
+    return file.open(QIODevice::WriteOnly) && image.save(&file, "PNG") && file.commit();
 }

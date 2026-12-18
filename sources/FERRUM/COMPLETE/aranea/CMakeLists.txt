@@ -16,7 +16,7 @@ else()
     armistice_select_qt(FALSE)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 armistice_capture_qt_prefix()
 
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../CORE ${CMAKE_BINARY_DIR}/armistice_core)
@@ -43,8 +43,7 @@ if(ARANEA_STATIC)
 
     target_link_libraries(aranea PRIVATE
         armistice_core
-        Qt6::OpenGL Qt6::OpenGLWidgets
-        opengl32 dwmapi
+        dwmapi
     )
 
     set_property(TARGET aranea PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
@@ -72,8 +71,7 @@ if(ARANEA_STATIC)
 else()
     target_link_libraries(aranea PRIVATE
         armistice_core
-        Qt6::OpenGL Qt6::OpenGLWidgets
-        opengl32 dwmapi
+        dwmapi
     )
 endif()
 

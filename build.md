@@ -28,4 +28,6 @@ cmake --build build/onefile
 ctest --test-dir build/onefile --output-on-failure --no-tests=error
 ```
 
-The release profile produces `build/onefile/aranea.exe`. Its portable settings, logs, and exports live in the `data` folder next to the executable. The geometry test builds each web family and checks its output for completion, valid coordinates, and bounds. Test canvas rendering and PNG export separately on Windows.
+The release profile produces `build/onefile/aranea.exe`. Its portable settings, logs, and exports live in the `data` folder next to the executable. The canvas and PNG export share the Qt Widgets raster renderer.
+
+The geometry test builds each web family and checks its output for completion, valid coordinates, and bounds. For an interactive check on Windows, open Studio, build a seeded web, and decode an exported PNG. Repeat with display scaling enabled to check the export's pixel dimensions.
