@@ -476,8 +476,8 @@ void WeaverStudio::keyPressEvent(QKeyEvent *event)
     }
     case Qt::Key_F:
     case Qt::Key_F11:
-        if (isFullScreen()) showNormal();
-        else showFullScreen();
+        if (isMaximized()) showNormal();
+        else showMaximized();
         return;
     case Qt::Key_Return:
     case Qt::Key_Enter:

@@ -117,7 +117,7 @@ static QImage renderWebToImage(const WebState &state, const WebRecipe &r)
     p.setPen(QColor(200, 190, 200));
     p.setFont(QFont("Inter", 10, QFont::Bold));
     p.drawText(10, 20, QString("[%1] %2").arg(fi, 2, 10, QChar('0')).arg(name));
-    p.setFont(QFont("JetBrains Mono", 8));
+    p.setFont(QFont(QStringList{QStringLiteral("JetBrains Mono"), QStringLiteral("Consolas")}, 8));
     p.setPen(QColor(120, 113, 120));
     p.drawText(10, 36, QString("threads: %1  dew: %2  radials: %3  rings: %4")
                .arg(state.threads.size()).arg(state.dewdrops.size())
