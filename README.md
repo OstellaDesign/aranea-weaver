@@ -1,6 +1,6 @@
 # Aranea Weaver
 
-Aranea Weaver turns text into animated spider-web drawings. A seed can produce an orb, a tent, a tangle, a funnel, or another of **30 procedural web forms**. Replay the same geometry at Normal or Turbo speed, inspect the web’s measurements, or export the silk as a PNG.
+Aranea Weaver turns text into animated spider-web drawings. A seed can produce an orb, a tent, a tangle, a funnel, or another of **30 procedural web forms**. Replay the weave at Normal or Turbo speed, experiment with the finished silk, inspect the web’s measurements, or export the canvas as a PNG.
 
 ![Aranea Weaver Studio with seed controls beside a violet orb web](docs/images/aranea-default.png)
 
@@ -14,11 +14,15 @@ The construction sequence and shapes draw on observations of web-building behavi
 
 ![The Cedar17 seed with a magenta tent web and the expanded measurements panel](docs/images/aranea-web-measurements.png)
 
-*The `Cedar17` tent-web recipe lists 32 radials and 51 rings.*
+*The `Cedar17` tent-web recipe lists 32 radials and 51 rings. Shown in the v0.1.0 preview.*
+
+## Web physics
+
+Open **Web physics** after weaving. **Breeze** bends individual strands, and **Humidity** relaxes the model’s prestress. Left-click silk to pluck it and watch the spider investigate. Right-click or Ctrl+click to snip a thread. The model redistributes tension to nearby strands within its 25% damage limit. The panel reports damage, and **Restore threads** repairs the current web. [Wind model](sources/FERRUM/COMPLETE/aranea/src/weaver_propagatio.h) · [Tension redistribution](sources/FERRUM/COMPLETE/aranea/src/weaver_resiliens.h)
 
 ## Run on Windows
 
-Get the unsigned `aranea.exe` from the [v0.1.0 Windows x64 preview](https://github.com/OstellaDesign/aranea-weaver/releases/tag/v0.1.0). Place it in a writable folder and open it. The studio draws the web with Qt's software renderer.
+Get the unsigned `aranea.exe` from the [v0.1.1 Windows x64 preview](https://github.com/OstellaDesign/aranea-weaver/releases/tag/v0.1.1). Place it in a writable folder and open it. The studio draws the web with Qt's software renderer.
 
 1. Press **1** or choose **Initialize Sequence** to open the studio.
 2. Enter a seed and choose **Spin silk**, or press **Enter**. Choose **Normal** or **Turbo** to set the construction speed.

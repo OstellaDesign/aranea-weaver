@@ -18,6 +18,7 @@
 #include "silk_materia.h"
 #include "web_types.h"
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -95,11 +96,7 @@ public:
                 neighDist[k] = 1e18f;
             }
             for (int j = 0; j < static_cast<int>(threads.size()); ++j) {
-                if (j == idx) continue;
-                /* skip other damaged threads */
-                bool skip = false;
-                for (int di : damagedIndices) if (di == j) { skip = true; break; }
-                if (skip) continue;
+                if (std::binary_search(damagedIndices.begin(), damagedIndices.end(), j)) continue;
 
                 const Thread &t = threads[j];
                 const float mx = (t.x1 + t.x2) * 0.5f;

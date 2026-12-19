@@ -8,6 +8,7 @@
  */
 
 #include "weaver_studio.h"
+#include <QSlider>
 #include "armistice/armistice_theme.h"
 #include "armistice/armistice_anim.h"
 #include "armistice/armistice_chrome.h"
@@ -22,6 +23,7 @@
 #include <QFrame>
 #include <QDir>
 #include <QDateTime>
+#include <QFontMetrics>
 #include <QGraphicsDropShadowEffect>
 #include <QRegularExpression>
 
@@ -201,6 +203,71 @@ WeaverStudio::WeaverStudio(QWidget *parent)
     ).arg(Armistice::toHex(Armistice::Palette::VENENUM)));
     status->addWidget(m_phaseLabel);
     sideLayout->addLayout(status);
+
+    auto *physics = new Armistice::ArmisticeDisclosure(tr("Web physics"), QString(), identityC1);
+    physics->setObjectName("aranea/webPhysics");
+    auto *physicsBody = new QWidget;
+    auto *physicsLayout = new QVBoxLayout(physicsBody);
+    physicsLayout->setContentsMargins(0, 4, 0, 4);
+    const auto stylePhysicsText = [&](QLabel *label, const QColor &ink) {
+        if (!highContrast) {
+            label->setStyleSheet(QStringLiteral(
+                "font-family:'Inter','Segoe UI'; font-size:12px; color:%1; background:transparent;")
+                .arg(toHex(ink)));
+        }
+    };
+    struct PhysicsControl {
+        QSlider *slider;
+        QLabel *value;
+    };
+    auto addPhysicsSlider = [&](const QString &name, int maximum, const QString &initialValue,
+                                const QString &maxValue) {
+        auto *row = new QHBoxLayout;
+        auto *label = new QLabel(name);
+        auto *slider = new QSlider(Qt::Horizontal);
+        auto *value = new QLabel(initialValue);
+        label->setBuddy(slider);
+        value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        stylePhysicsText(label, Palette::PRUINA);
+        stylePhysicsText(value, Palette::PRUINA);
+        value->ensurePolished();
+        value->setMinimumWidth(value->fontMetrics().horizontalAdvance(maxValue));
+        slider->setRange(0, maximum);
+        slider->setAccessibleName(name);
+        slider->setAccessibleDescription(initialValue);
+        if (!highContrast) slider->setStyleSheet(Armistice::sliderCss(identityC1));
+        row->addWidget(label);
+        row->addWidget(slider, 1);
+        row->addWidget(value);
+        physicsLayout->addLayout(row);
+        return PhysicsControl{slider, value};
+    };
+    const QString windFormat = tr("%1 m/s");
+    const QString humidityFormat = tr("%1%");
+    const auto breeze = addPhysicsSlider(tr("Breeze"), 40, windFormat.arg(0.0, 0, 'f', 1),
+                                         windFormat.arg(4.0, 0, 'f', 1));
+    const auto humidity = addPhysicsSlider(tr("Humidity"), 90, humidityFormat.arg(0),
+                                           humidityFormat.arg(90));
+    breeze.slider->setToolTip(tr("Wind speed from 0 to 4 m/s in the visual model."));
+    humidity.slider->setToolTip(tr("Humidity relaxation releases a fraction of silk prestress."));
+    auto *physicsHelp = new QLabel(tr("Click silk to pluck. Right-click or Ctrl+click to snip."));
+    physicsHelp->setWordWrap(true);
+    stylePhysicsText(physicsHelp, Palette::CINIS);
+    physicsLayout->addWidget(physicsHelp);
+    auto *restoreThreads = makeButton(tr("Restore threads"), tr("Repair all cuts in the current web."));
+    if (!highContrast) {
+        restoreThreads->setStyleSheet(restoreThreads->styleSheet() + QStringLiteral(
+            "QPushButton:disabled { color:%1; }").arg(toHex(Palette::CINIS)));
+    }
+    restoreThreads->setEnabled(false);
+    physicsLayout->addWidget(restoreThreads);
+    physics->setBody(physicsBody);
+    sideLayout->addWidget(physics);
+    auto *damageStatus = new QLabel;
+    damageStatus->setWordWrap(true);
+    stylePhysicsText(damageStatus, Palette::PRUINA);
+    damageStatus->hide();
+    sideLayout->addWidget(damageStatus);
     sideLayout->addStretch(1);
 
     /* Metadata */
@@ -241,6 +308,28 @@ WeaverStudio::WeaverStudio(QWidget *parent)
     connect(m_builder, &WebBuilder::webUpdated, this, &WeaverStudio::onWebUpdated);
     connect(m_builder, &WebBuilder::buildComplete, this, &WeaverStudio::onBuildComplete);
     connect(m_builder, &WebBuilder::paramsChanged, this, &WeaverStudio::onParamsChanged);
+    connect(breeze.slider, &QSlider::valueChanged, m_canvas, [this, breeze, windFormat](int value) {
+        const QString text = windFormat.arg(value / 10.0, 0, 'f', 1);
+        breeze.value->setText(text);
+        breeze.slider->setAccessibleDescription(text);
+        m_canvas->setBreeze(value / 10.0f);
+    });
+    connect(humidity.slider, &QSlider::valueChanged, m_builder, [this, humidity, humidityFormat](int value) {
+        humidity.value->setText(humidityFormat.arg(value));
+        humidity.slider->setAccessibleDescription(tr("%1 percent relaxation").arg(value));
+        m_builder->setHumidity(value / 100.0f);
+    });
+    connect(m_canvas, &WebCanvas::threadSnipped, m_builder, &WebBuilder::snipThread);
+    connect(restoreThreads, &QPushButton::clicked, m_builder, &WebBuilder::restoreThreads);
+    connect(m_builder, &WebBuilder::damageChanged, this,
+            [damageStatus, restoreThreads](int count, float fraction, bool compensated) {
+        restoreThreads->setEnabled(count > 0);
+        damageStatus->setVisible(count > 0);
+        if (count == 0) return;
+        const QString message = compensated ? tr("%1 cut (%2%). Surrounding silk is compensating.")
+                                            : tr("%1 cut (%2%). Beyond the 25% compensation limit.");
+        damageStatus->setText(message.arg(count).arg(fraction * 100.0f, 0, 'f', 1));
+    });
 
     /* Apply main window stylesheet */
     container->setStyleSheet(QString(
@@ -275,6 +364,7 @@ void WeaverStudio::spinWeb()
 
     m_phaseLabel->setText("SPINNING...");
     m_builder->buildWeb(seed);
+    m_canvas->setWebState(&m_builder->state());
 }
 
 void WeaverStudio::onWebUpdated()

@@ -48,7 +48,7 @@ public:
      * -------------------------------------------------------------- */
     static float dampingCoefficient(float v, ThreadType type, const SilkMateria &m) {
         const float absV   = std::fabs(v);
-        const float baseK  = isCaptureThread(type) ? 0.090f : 0.030f;
+        const float baseK  = isViscidThread(type) ? 0.090f : 0.030f;
         /* Prestress modulates drag slightly: a more-prestressed strand
            oscillates less, so effective drag per unit velocity is higher. */
         const float prestressGain = 0.6f + 0.4f * effectivePrestress(m);
@@ -71,13 +71,6 @@ public:
         return 1.0f + clamped;
     }
 
-private:
-    static bool isCaptureThread(ThreadType t) {
-        /* Aranea's ThreadType enum lives in web_types.h. The capture
-           spiral is its own type; all others (RADIAL, FRAME, AUX,
-           STABILIMENTUM, etc.) treat as dragline-dominated. */
-        return t == ThreadType::CAPTURE;
-    }
 };
 
 /* ==================================================================

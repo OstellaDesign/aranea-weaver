@@ -32,6 +32,9 @@ public:
 
     void buildWeb(const QString &seed);
     void stop();
+    void setHumidity(float relaxation);
+    void snipThread(int index);
+    void restoreThreads();
 
     const WebState &state() const { return m_state; }
     const WebRecipe &recipe() const { return m_state.recipe; }
@@ -44,6 +47,7 @@ public:
 signals:
     void webUpdated();
     void buildComplete();
+    void damageChanged(int count, float fraction, bool compensated);
     void paramsChanged(WebFamily family, const WebRecipe &recipe, const QString &hashHex);
 
 private slots:
@@ -92,6 +96,9 @@ private:
                    ThreadType type, float alpha = 0.9f, float width = 1.0f);
     void addDewdrop(float x, float y, float size, float alpha = 0.6f);
     void moveSpider(float x, float y);
+    void updateMateria();
+    aranea::SilkMateria baseMateria(ThreadType type) const;
+    float m_humidity = 0.0f;
     void applyLadderDistort(float &x, float &y) const;
     void applyDomeBulge(float &rFinal, float rBase, float radialPhase, float innerR) const;
     float catenarySag(float span, float t) const;

@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cmath>
 #include <vector>
+#include "silk_materia.h"
 
 /* ================================================================ */
 /* THREAD TYPES                                                     */
@@ -37,6 +38,10 @@ enum class ThreadType : uint8_t {
     GUMFOOT,        /* Pendant sticky line (cobweb) */
     TUBE            /* Cylindrical retreat wall */
 };
+
+inline bool isViscidThread(ThreadType type) {
+    return type == ThreadType::CAPTURE || type == ThreadType::GUMFOOT;
+}
 
 /* ================================================================ */
 /* 30 WEB FAMILIES -- Full taxonomy                                 */
@@ -330,6 +335,8 @@ struct WebState {
     WebRecipe recipe;
     WebFamily family = WebFamily::ORB_CLASSIC;
     std::vector<Thread> threads;
+    std::vector<aranea::SilkMateria> threadMateria;
+    std::vector<int> damagedIndices;
     std::vector<Dewdrop> dewdrops;
     SpiderAgent spider;
     BuildPhase phase = BuildPhase::IDLE;
@@ -347,6 +354,8 @@ struct WebState {
     void clear() {
         recipe = WebRecipe{};
         threads.clear();
+        threadMateria.clear();
+        damagedIndices.clear();
         dewdrops.clear();
         spider = SpiderAgent{};
         phase = BuildPhase::IDLE;

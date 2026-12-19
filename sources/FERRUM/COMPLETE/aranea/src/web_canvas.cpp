@@ -9,10 +9,11 @@
  */
 
 #include "web_canvas.h"
-#include "spider_glyph.h"
+#include "weaver_propagatio.h"
 
 #include <QImage>
 #include <QLinearGradient>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QSaveFile>
 #include <QTransform>
@@ -31,9 +32,18 @@ QColor silkColor(float r, float g, float b, float alpha)
     return QColor::fromRgbF(r, g, b, std::clamp(alpha, 0.0f, 1.0f));
 }
 
-QLineF projectThread(const QTransform &view, const Thread &thread)
+QTransform canvasTransform(const QSize &size)
 {
-    return view.map(QLineF(thread.x1, thread.y1, thread.x2, thread.y2));
+    const qreal scale = std::min(size.width(), size.height()) / (2.0 * VIEW_SCALE);
+    return QTransform(scale, 0.0, 0.0, -scale, size.width() / 2.0, size.height() / 2.0);
+}
+
+QPointF threadPoint(const Thread &thread, float along, float bend)
+{
+    const float dx = thread.x2 - thread.x1;
+    const float dy = thread.y2 - thread.y1;
+    const float bow = 4.0f * along * (1.0f - along) * bend;
+    return {thread.x1 + dx * along - dy * bow, thread.y1 + dy * along + dx * bow};
 }
 
 void drawDot(QPainter &painter, const QPointF &center, qreal diameter, const QColor &color)
@@ -67,7 +77,27 @@ void WebCanvas::hideEvent(QHideEvent *event)
 
 void WebCanvas::setWebState(const WebState *state)
 {
+    if (!state || state != m_webState || state->phase != BuildPhase::COMPLETE) {
+        m_drawnThreads.clear();
+        m_pluckedThread = -1;
+        m_preyResponse = false;
+    }
     m_webState = state;
+    if (state) {
+        using Armistice::SpiderVariant;
+        SpiderVariant variant = SpiderVariant::BINDU;
+        switch (state->recipe.algorithm) {
+        case BaseAlgorithm::ORB: break;
+        case BaseAlgorithm::SHEET:
+        case BaseAlgorithm::FUNNEL: variant = SpiderVariant::MERCURY; break;
+        case BaseAlgorithm::TANGLE:
+        case BaseAlgorithm::TUBE: variant = SpiderVariant::SIGIL; break;
+        }
+        if (m_spiderVariant != variant) {
+            m_spiderVariant = variant;
+            m_spiderGlyph = QPixmap();
+        }
+    }
     update();
 }
 
@@ -84,31 +114,160 @@ void WebCanvas::setSecondaryColor(float r, float g, float b)
     update();
 }
 
+void WebCanvas::setBreeze(float speed)
+{
+    m_breeze = speed;
+    update();
+}
+
 float WebCanvas::frameTime() const
 {
     return m_clock.elapsed() / 1000.0f;
 }
 
-void WebCanvas::paintEvent(QPaintEvent *)
-{
-    QPainter painter(this);
-    paintScene(painter, size(), frameTime());
+float WebCanvas::threadBend(size_t index, float time) const {
+    const auto &thread = m_webState->threads[index];
+    const auto &material = m_webState->threadMateria[index];
+    float bend = 0.0f;
+    if (m_breeze > 0.0f) {
+        const float load = aranea::PropagatioEngine::sagMultiplier(m_breeze, thread.type, material) - 1.0f;
+        const float phase = thread.x1 * 7.0f + thread.y1 * 5.0f;
+        bend += load * (1.4f - aranea::effectivePrestress(material))
+                * (0.035f + 0.022f * std::sin(time * (2.0f * PI * 3.0f) + phase));
+    }
+    const float elapsed = time - m_pluckedAt;
+    if (int(index) == m_pluckedThread && elapsed < 1.2f) {
+        // The prey signal is 80 Hz. Draw a slower envelope the 30 Hz canvas can resolve.
+        bend += 0.17f * std::exp(-4.3f * elapsed) * std::sin(elapsed * (2.0f * PI * 8.0f));
+    }
+    return bend;
 }
 
-void WebCanvas::paintScene(QPainter &painter, const QSize &size, float time)
+SpiderAgent WebCanvas::spiderAt(float time) const {
+    SpiderAgent spider = m_webState->spider;
+    const float elapsed = time - m_pluckedAt;
+    if (!m_preyResponse || elapsed >= 1.8f) return spider;
+
+    const QPointF hub(spider.x, spider.y);
+    constexpr float outward = 0.38f;
+    constexpr float pause = 0.48f;
+    const bool returning = elapsed >= outward + pause;
+    const QPointF direction = returning ? hub - m_preyTarget : m_preyTarget - m_preyStart;
+    const float progress = returning ? (elapsed - outward - pause) / (1.8f - outward - pause)
+                                     : std::min(elapsed / outward, 1.0f);
+    const float ease = progress * progress * (3.0f - 2.0f * progress);
+    const QPointF position = (returning ? m_preyTarget : m_preyStart) + direction * ease;
+    spider.x = float(position.x());
+    spider.y = float(position.y());
+    if (!direction.isNull()) spider.angle = float(std::atan2(direction.y(), direction.x()));
+    return spider;
+}
+
+void WebCanvas::mousePressEvent(QMouseEvent *event)
+{
+    if (!m_webState || m_webState->phase != BuildPhase::COMPLETE || size() != m_drawnSize
+        || (event->button() != Qt::LeftButton && event->button() != Qt::RightButton)) {
+        QWidget::mousePressEvent(event);
+        return;
+    }
+
+    const QPointF cursor = event->position();
+    qreal nearestDistance = 9.0 * 9.0;
+    int nearest = -1;
+    QPointF impact;
+    // Use the screen geometry last painted, including its animation phase.
+    for (const auto &drawn : m_drawnThreads) {
+        if (drawn.index >= m_webState->threadMateria.size()
+            || drawn.index >= m_webState->threads.size()
+            || m_webState->threadMateria[drawn.index].prestress == 0.0f)
+            continue;
+
+        for (int i = 1; i < drawn.pointCount; ++i) {
+            const QPointF a = drawn.points[i - 1];
+            const QPointF delta = drawn.points[i] - a;
+            const qreal lengthSq = QPointF::dotProduct(delta, delta);
+            const qreal along = lengthSq > 0
+                ? std::clamp(QPointF::dotProduct(cursor - a, delta) / lengthSq, 0.0, 1.0)
+                : 0.0;
+            const QPointF candidate = a + along * delta;
+            const QPointF offset = candidate - cursor;
+            const qreal distance = QPointF::dotProduct(offset, offset);
+            if (distance < nearestDistance) {
+                nearestDistance = distance;
+                nearest = int(drawn.index);
+                impact = candidate;
+            }
+        }
+    }
+    if (nearest < 0) {
+        QWidget::mousePressEvent(event);
+        return;
+    }
+
+    event->accept();
+    if (event->button() == Qt::RightButton || event->modifiers().testFlag(Qt::ControlModifier)) {
+        emit threadSnipped(nearest);
+        return;
+    }
+
+    const float time = frameTime();
+    const SpiderAgent spider = spiderAt(time);
+    m_preyStart = QPointF(spider.x, spider.y);
+    m_preyTarget = canvasTransform(m_drawnSize).inverted().map(impact);
+    m_pluckedThread = nearest;
+    m_pluckedAt = time;
+    m_preyResponse = aranea::Vibratio::isPreyEvent(80.0f, 0.17f);
+    update();
+}
+
+void WebCanvas::paintEvent(QPaintEvent *)
+{
+    const float time = frameTime();
+    m_drawnSize = size();
+    const QTransform view = canvasTransform(m_drawnSize);
+    projectThreads(m_drawnThreads, view, time);
+    QPainter painter(this);
+    paintScene(painter, m_drawnSize, view, m_drawnThreads, time);
+}
+
+void WebCanvas::projectThreads(std::vector<DrawnThread> &threads, const QTransform &view, float time) const
+{
+    threads.clear();
+    if (!m_webState) return;
+
+    const size_t count = std::min(m_webState->threads.size(), m_webState->threadMateria.size());
+    threads.reserve(count);
+    for (size_t index = 0; index < count; ++index) {
+        const auto &material = m_webState->threadMateria[index];
+        if (material.prestress == 0.0f) continue;
+
+        const auto &t = m_webState->threads[index];
+        const float bend = threadBend(index, time);
+        const int segments = bend == 0.0f ? 1 : THREAD_SEGMENTS;
+        auto &drawn = threads.emplace_back();
+        drawn.index = index;
+        drawn.width = t.width * aranea::widthModifier(material);
+        drawn.pointCount = segments + 1;
+        for (int i = 0; i <= segments; ++i)
+            drawn.points[i] = view.map(threadPoint(t, float(i) / segments, bend));
+    }
+}
+
+void WebCanvas::paintScene(QPainter &painter, const QSize &size, const QTransform &view,
+                           const std::vector<DrawnThread> &threads, float time)
 {
     painter.fillRect(QRect(QPoint(), size), BACKGROUND);
     if (!m_webState || size.isEmpty()) return;
 
     painter.setRenderHint(QPainter::Antialiasing);
-    const qreal scale = std::min(size.width(), size.height()) / (2.0 * VIEW_SCALE);
-    const QTransform view(scale, 0.0, 0.0, -scale, size.width() / 2.0, size.height() / 2.0);
     QPen pen;
     pen.setCapStyle(Qt::FlatCap);
+    pen.setJoinStyle(Qt::RoundJoin);
 
     // Additive bloom and iridescent haze, layered over the entire web.
     painter.setCompositionMode(QPainter::CompositionMode_Plus);
-    for (const auto &t : m_webState->threads) {
+    for (const auto &drawn : threads) {
+        const auto &t = m_webState->threads[drawn.index];
         float r, g, b;
         threadColor(t, &r, &g, &b);
         float alpha = t.alpha * 0.06f;
@@ -118,12 +277,13 @@ void WebCanvas::paintScene(QPainter &painter, const QSize &size, float time)
             alpha *= 0.7f + shimmer * 0.6f;
         }
         pen.setColor(silkColor(r, g, b, alpha));
-        pen.setWidthF(t.width * 4.5f);
+        pen.setWidthF(drawn.width * 4.5f);
         painter.setPen(pen);
-        painter.drawLine(projectThread(view, t));
+        painter.drawPolyline(drawn.points.data(), drawn.pointCount);
     }
 
-    for (const auto &t : m_webState->threads) {
+    for (const auto &drawn : threads) {
+        const auto &t = m_webState->threads[drawn.index];
         float r, g, b;
         threadColor(t, &r, &g, &b);
         const float angle = atan2f(t.y2 - t.y1, t.x2 - t.x1);
@@ -131,23 +291,23 @@ void WebCanvas::paintScene(QPainter &painter, const QSize &size, float time)
         float ir, ig, ib;
         hsvShift(r, g, b, hueShift, &ir, &ig, &ib);
         pen.setColor(silkColor(ir, ig, ib, t.alpha * 0.15f));
-        pen.setWidthF(t.width * 2.2f);
+        pen.setWidthF(drawn.width * 2.2f);
         painter.setPen(pen);
-        painter.drawLine(projectThread(view, t));
+        painter.drawPolyline(drawn.points.data(), drawn.pointCount);
     }
 
     painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
-    for (const auto &t : m_webState->threads)
-        drawThreadSilk(painter, t, projectThread(view, t), time);
+    for (const auto &drawn : threads)
+        drawThreadSilk(painter, m_webState->threads[drawn.index], drawn, time);
 
     painter.setPen(Qt::NoPen);
     for (const auto &droplet : m_webState->dewdrops)
         drawDewdropSilk(painter, droplet, view, time);
     if (m_webState->spider.visible)
-        drawSpider(painter, m_webState->spider, view);
+        drawSpider(painter, spiderAt(time), view);
 }
 
-void WebCanvas::drawThreadSilk(QPainter &painter, const Thread &t, const QLineF &line, float time) const
+void WebCanvas::drawThreadSilk(QPainter &painter, const Thread &t, const DrawnThread &drawn, float time) const
 {
     float r, g, b;
     threadColor(t, &r, &g, &b);
@@ -166,7 +326,7 @@ void WebCanvas::drawThreadSilk(QPainter &painter, const Thread &t, const QLineF 
                                  1.0f, powf(sqrtf(0.75f), 0.3f), powf(0.5f, 0.3f), 0.01f};
     const QColor core = silkColor(r, g, b, baseAlpha).toRgb();
     const int alpha = core.alpha();
-    QLinearGradient gradient(line.p1(), line.p2());
+    QLinearGradient gradient(drawn.points.front(), drawn.points[drawn.pointCount - 1]);
     QGradientStops stops;
     stops.reserve(7);
     for (int i = 0; i < 7; ++i) {
@@ -175,8 +335,8 @@ void WebCanvas::drawThreadSilk(QPainter &painter, const Thread &t, const QLineF 
         stops.append({i / 6.0, color});
     }
     gradient.setStops(stops);
-    painter.setPen(QPen(QBrush(gradient), t.width, Qt::SolidLine, Qt::FlatCap));
-    painter.drawLine(line);
+    painter.setPen(QPen(QBrush(gradient), drawn.width, Qt::SolidLine, Qt::FlatCap, Qt::RoundJoin));
+    painter.drawPolyline(drawn.points.data(), drawn.pointCount);
 }
 
 void WebCanvas::drawDewdropSilk(QPainter &painter, const Dewdrop &d,
@@ -200,7 +360,7 @@ void WebCanvas::drawSpider(QPainter &painter, const SpiderAgent &spider, const Q
     if (m_spiderGlyph.isNull()) {
         m_spiderGlyph = Armistice::spiderGlyph(
             128, silkColor(m_c1[0], m_c1[1], m_c1[2], 1.0f),
-            Armistice::SpiderVariant::BINDU, 270.0);
+            m_spiderVariant, 0.0);
     }
 
     const QPointF center = view.map(QPointF(spider.x, spider.y));
@@ -209,9 +369,13 @@ void WebCanvas::drawSpider(QPainter &painter, const SpiderAgent &spider, const Q
     painter.setCompositionMode(QPainter::CompositionMode_Plus);
     drawDot(painter, center, halfSize * 60.0, silkColor(m_c1[0], m_c1[1], m_c1[2], 0.04f));
     painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    painter.save();
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
-    const QRectF bounds(center.x() - radius, center.y() - radius, radius * 2, radius * 2);
+    painter.translate(center);
+    painter.rotate(-spider.angle * (180.0 / PI)); // World Y points up, screen Y points down.
+    const QRectF bounds(-radius, -radius, radius * 2, radius * 2);
     painter.drawPixmap(bounds, m_spiderGlyph, m_spiderGlyph.rect());
+    painter.restore();
 }
 
 void WebCanvas::threadColor(const Thread &t, float *r, float *g, float *b) const
@@ -306,8 +470,12 @@ bool WebCanvas::exportPng(const QString &path)
     image.setDevicePixelRatio(ratio);
     image.fill(BACKGROUND);
     {
+        const float time = frameTime();
+        const QTransform view = canvasTransform(size());
+        std::vector<DrawnThread> threads;
+        projectThreads(threads, view, time);
         QPainter painter(&image);
-        paintScene(painter, size(), frameTime());
+        paintScene(painter, size(), view, threads, time);
     }
 
     QSaveFile file(path);

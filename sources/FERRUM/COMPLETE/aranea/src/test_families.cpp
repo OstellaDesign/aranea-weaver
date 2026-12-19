@@ -21,6 +21,8 @@
 #include <type_traits>
 #include "web_types.h"
 #include "web_builder.h"
+#include "weaver_propagatio.h"
+#include "weaver_resiliens.h"
 
 static constexpr int IMG_SIZE = 512;
 static constexpr int MAX_TICKS = 50000;
@@ -362,6 +364,59 @@ static int checkRecipeReuse()
     return failed + setupFailed;
 }
 
+static bool checkWebPhysics() {
+    using namespace aranea;
+    auto fail = [](const char* step) {
+        std::fprintf(stderr, "Web physics failed at %s\n", step);
+        return false;
+    };
+    const QString seed = findSeedForFamily(WebFamily::TUBE_TRIPLINE);
+    WebBuilder builder;
+    if (!finishSeed(builder, seed, WebFamily::TUBE_TRIPLINE)) return fail("setup");
+    const auto &state = builder.state();
+    if (state.threads.size() < 4 || state.threads.size() != state.threadMateria.size()) return fail("material alignment");
+    const auto dry = state.threadMateria;
+    for (size_t i = 0; i < state.threads.size(); ++i) {
+        const auto expected = isViscidThread(state.threads[i].type) ? SilkMateria::Kind::VISCID : SilkMateria::Kind::DRAGLINE;
+        if (dry[i].kind != expected) return fail("material assignment");
+    }
+    builder.setHumidity(0.45f);
+    const auto wet = state.threadMateria;
+    if (widthModifier(wet.front()) <= widthModifier(dry.front())
+        || PropagatioEngine::sagMultiplier(2.0f, ThreadType::GUMFOOT, wet.front())
+               <= PropagatioEngine::sagMultiplier(2.0f, ThreadType::FRAME, wet.front())
+        || !Vibratio::isPreyEvent(80.0f, 0.17f) || Vibratio::isPreyEvent(3.0f, 0.17f)) return fail("humidity, drag and frequency response");
+
+    builder.snipThread(0);
+    const auto once = state.threadMateria;
+    builder.snipThread(0);
+    builder.setHumidity(0.45f);
+    int compensated = 0;
+    for (size_t i = 1; i < once.size(); ++i) {
+        if (once[i].prestress > wet[i].prestress) ++compensated;
+    }
+    if (state.damagedIndices.size() != 1 || once.front().prestress != 0.0f || compensated != 4)
+        return fail("first cut and four compensated neighbors");
+    for (size_t i = 0; i < once.size(); ++i) {
+        if (state.threadMateria[i].prestress != once[i].prestress) return fail("idempotent cut");
+    }
+
+    const int beyondCeiling = int(state.threads.size() * ResiliensSolver::kDamageCeiling) + 1;
+    for (int index = 1; index < beyondCeiling; ++index) builder.snipThread(index);
+    for (size_t i = 0; i < wet.size(); ++i) {
+        const float expected = int(i) < beyondCeiling ? 0.0f : wet[i].prestress;
+        if (state.threadMateria[i].prestress != expected) return fail("compensation ceiling");
+    }
+    builder.restoreThreads();
+    if (!state.damagedIndices.empty() || state.threadMateria.front().prestress != wet.front().prestress)
+        return fail("repair");
+    builder.snipThread(0);
+    const bool rebuilt = finishSeed(builder, seed, WebFamily::TUBE_TRIPLINE) && state.damagedIndices.empty()
+        && state.threadMateria.front().humidityRelaxation == 0.45f
+        && std::isfinite(state.spider.angle);
+    return rebuilt || fail("new web reset");
+}
+
 int main(int argc, char *argv[])
 {
     /* The canonical CTest is geometry-only. Constructing QApplication in
@@ -473,5 +528,7 @@ int main(int argc, char *argv[])
     if (failed > 0) printf("    %d FAILED\n", failed);
 
     const int reuseFailures = checkRecipeReuse();
-    return (failed > 0 || reuseFailures > 0) ? 1 : 0;
+    const bool physicsOk = checkWebPhysics();
+    std::printf("WEB_PHYSICS: %s\n", physicsOk ? "PASS" : "FAIL");
+    return (failed > 0 || reuseFailures > 0 || !physicsOk) ? 1 : 0;
 }

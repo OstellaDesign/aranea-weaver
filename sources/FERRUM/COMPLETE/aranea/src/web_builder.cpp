@@ -21,7 +21,6 @@
 #include "web_builder.h"
 #include "weaver_anomalia.h"
 #include "silk_materia.h"
-#include "weaver_propagatio.h"
 #include "weaver_resiliens.h"
 #include <QCryptographicHash>
 #include <cmath>
@@ -630,6 +629,7 @@ void WebBuilder::buildWeb(const QString &seed)
 {
     m_timer.stop();
     m_state.clear();
+    emit damageChanged(0, 0.0f, true);
     deriveRecipe(seed);
 
     m_state.phase = BuildPhase::FRAME;
@@ -808,6 +808,7 @@ bool WebBuilder::orbRadials()
     float x1 = hx + 0.02f * cosf(angle), y1 = hy + 0.02f * sinf(angle);
     float x2 = hx + outerR * cosf(angle), y2 = hy + outerR * sinf(angle);
 
+    moveSpider(x1, y1);
     moveSpider(x2, y2);
     addThread(x1, y1, x2, y2, ThreadType::RADIAL, 0.55f, 0.9f);
 
@@ -1274,6 +1275,7 @@ bool WebBuilder::sheetFrame()
 
     float angle = ((float)idx / (float)r.numRadials) * TAU + hashNoise(idx) * 0.15f;
     addThread(0, 0, 0.95f * cosf(angle), 0.95f * sinf(angle), ThreadType::RADIAL, 0.4f, 0.8f);
+    moveSpider(0, 0);
     moveSpider(0.95f * cosf(angle), 0.95f * sinf(angle));
 
     /* Knockdown threads */
@@ -1398,6 +1400,7 @@ bool WebBuilder::funnelRadials()
     addThread(0.08f * cosf(angle + warp * 0.5f), 0.08f * sinf(angle + warp * 0.5f),
               0.95f * cosf(angle + warp), 0.95f * sinf(angle + warp),
               ThreadType::RADIAL, 0.4f, 0.8f);
+    moveSpider(0.08f * cosf(angle + warp * 0.5f), 0.08f * sinf(angle + warp * 0.5f));
     moveSpider(0.95f * cosf(angle + warp), 0.95f * sinf(angle + warp));
     idx++;
     return idx >= r.numRadials;
@@ -1591,6 +1594,48 @@ bool WebBuilder::tubeRadials()
 void WebBuilder::addThread(float x1, float y1, float x2, float y2,
                            ThreadType type, float alpha, float width) {
     m_state.threads.push_back({x1, y1, x2, y2, type, alpha, width});
+    m_state.threadMateria.push_back(baseMateria(type));
+}
+
+aranea::SilkMateria WebBuilder::baseMateria(ThreadType type) const {
+    auto material = isViscidThread(type) ? aranea::SILK_VISCID_DEFAULT : aranea::SILK_DRAGLINE_DEFAULT;
+    material.humidityRelaxation = m_humidity;
+    return material;
+}
+
+void WebBuilder::setHumidity(float relaxation) {
+    m_humidity = std::clamp(relaxation, 0.0f, 1.0f);
+    updateMateria();
+}
+
+void WebBuilder::snipThread(int index) {
+    if (m_state.phase != BuildPhase::COMPLETE || index < 0 || size_t(index) >= m_state.threads.size()) return;
+    auto &cuts = m_state.damagedIndices;
+    const auto position = std::lower_bound(cuts.begin(), cuts.end(), index);
+    if (position != cuts.end() && *position == index) return;
+    cuts.insert(position, index);
+    updateMateria();
+}
+
+void WebBuilder::restoreThreads() {
+    m_state.damagedIndices.clear();
+    updateMateria();
+}
+
+void WebBuilder::updateMateria() {
+    for (size_t i = 0; i < m_state.threads.size(); ++i)
+        m_state.threadMateria[i] = baseMateria(m_state.threads[i].type);
+
+    if (m_state.damagedIndices.empty()) {
+        emit damageChanged(0, 0.0f, true);
+    } else {
+        const auto result = aranea::ResiliensSolver::applyDamage(
+            m_state.threads, m_state.threadMateria, m_state.damagedIndices);
+        // Above the ceiling cuts still sever silk, even though compensation stops.
+        for (int index : m_state.damagedIndices) m_state.threadMateria[index].prestress = 0.0f;
+        emit damageChanged(result.damagedCount, result.damageFraction, result.adjusted);
+    }
+    emit webUpdated();
 }
 
 void WebBuilder::addDewdrop(float x, float y, float size, float alpha) {
@@ -1598,6 +1643,10 @@ void WebBuilder::addDewdrop(float x, float y, float size, float alpha) {
 }
 
 void WebBuilder::moveSpider(float x, float y) {
+    const float dx = x - m_state.spider.x;
+    const float dy = y - m_state.spider.y;
+    if (dx * dx + dy * dy > 1e-8f)
+        m_state.spider.angle = std::atan2(dy, dx);
     m_state.spider.x = x; m_state.spider.y = y; m_state.spider.visible = true;
 }
 
