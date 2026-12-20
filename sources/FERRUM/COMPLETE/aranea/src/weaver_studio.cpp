@@ -8,6 +8,7 @@
  */
 
 #include "weaver_studio.h"
+#include "armistice/armistice_export_notice.h"
 #include <QSlider>
 #include "armistice/armistice_theme.h"
 #include "armistice/armistice_anim.h"
@@ -448,11 +449,12 @@ void WeaverStudio::exportPng()
     QString safeName = seed.toUpper();
     safeName.replace(QRegularExpression("[^A-Za-z0-9_-]"), "_");
 
-    QString timestamp = QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss");
+    QString timestamp = QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss_zzz");
     QString path = QString("%1/SILK_%2_%3.png").arg(artifactDir, safeName, timestamp);
 
     if (m_canvas->exportPng(path)) {
-        m_phaseLabel->setText("PNG SECURED");
+        m_phaseLabel->setText(tr("PNG saved"));
+        Armistice::showExportNotice(this, path);
     } else {
         m_phaseLabel->setText("EXPORT FAILED");
     }
@@ -464,8 +466,13 @@ void WeaverStudio::exportPng()
 
 void WeaverStudio::keyPressEvent(QKeyEvent *event)
 {
+    if (event->key() == Qt::Key_E && event->modifiers() == Qt::ControlModifier) {
+        if (!event->isAutoRepeat()) exportPng();
+        return;
+    }
     switch (event->key()) {
     case Qt::Key_X:
+        if (event->modifiers()!=Qt::NoModifier || m_seedInput->hasFocus()) break;
         close();
         return;
     case Qt::Key_Escape: {
