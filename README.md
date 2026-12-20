@@ -2,6 +2,8 @@
 
 Aranea Weaver turns text into animated spider-web drawings. A seed can produce an orb, a tent, a tangle, a funnel, or another of **30 procedural web forms**. Replay the weave at Normal or Turbo speed, experiment with the finished silk, inspect the web’s measurements, or export the canvas as a PNG.
 
+[Watch Aranea Weaver in action](https://ostella.design/applications/aranea/)
+
 ![Aranea Weaver Studio with the Web physics panel beside a restored pink Cedar17 tent web](docs/images/aranea-physics.png)
 
 *The `Cedar17` web after **Restore threads**, with Breeze and Humidity visible.*
@@ -14,15 +16,15 @@ The construction sequence and shapes draw on observations of web-building behavi
 
 ![The Cedar17 seed with a magenta tent web and the expanded measurements panel](docs/images/aranea-web-measurements.png)
 
-*The `Cedar17` tent-web recipe lists 32 radials and 51 rings. Shown in the v0.1.0 preview.*
+*The `Cedar17` tent-web recipe lists 32 radials and 51 rings.*
 
 ## Web physics
 
 Open **Web physics** after weaving. **Breeze** bends individual strands, and **Humidity** relaxes the model’s prestress. Left-click silk to pluck it and watch the spider investigate. Right-click or Ctrl+click to snip a thread. The model redistributes tension to nearby strands within its 25% damage limit. The panel reports damage, and **Restore threads** repairs the current web. [Wind model](sources/FERRUM/COMPLETE/aranea/src/weaver_propagatio.h) · [Tension redistribution](sources/FERRUM/COMPLETE/aranea/src/weaver_resiliens.h)
 
-![Aranea reports one cut and shows a gap in the upper rim of the Cedar17 web](docs/images/aranea-thread-snip.png)
+![Aranea reports one cut and shows the active Restore threads button for the Cedar17 web](docs/images/aranea-thread-snip.png)
 
-*A right-click snip opens a small gap on the upper rim and enables **Restore threads**.*
+*Right-click a thread to cut it. The panel reports the cut and shows when the surrounding silk compensates.*
 
 ## Run on Windows
 
