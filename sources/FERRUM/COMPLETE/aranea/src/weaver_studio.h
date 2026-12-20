@@ -25,10 +25,6 @@ public:
 
     void keyPressEvent(QKeyEvent *event) override;
 
-#ifdef _WIN32
-    bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
-#endif
-
 private slots:
     void spinWeb();
     void onWebUpdated();
@@ -55,5 +51,4 @@ private:
     WebBuilder *m_builder = nullptr;
 
     /* Escape double-tap */
-    qint64 m_lastEscTime = 0;
 };

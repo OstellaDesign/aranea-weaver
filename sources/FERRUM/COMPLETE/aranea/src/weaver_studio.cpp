@@ -42,7 +42,7 @@ WeaverStudio::WeaverStudio(QWidget *parent)
     setWindowTitle("ARANEA // The Weaver");
     applyWindowPreset(this, WindowPreset::Canvas);
     /* Canonical frameless chrome: 8 edge grips + status bar off. */
-    armisticeFramelessSetup(this);
+    armisticeFramelessSetup(this, WindowKey::Standard | WindowKey::CloseX);
     setStatusBar(nullptr);
     setAttribute(Qt::WA_TranslucentBackground, false);
 
@@ -57,16 +57,6 @@ WeaverStudio::WeaverStudio(QWidget *parent)
     m_titleBar = new ArmisticeTitleBar(this, "ARANEA", IDENTITY_LAT);
     rootLayout->addWidget(m_titleBar);
 
-    connect(m_titleBar, &ArmisticeTitleBar::minimizeClicked, this, [this]() {
-        ArmisticeAnim::minimize(this);
-    });
-    connect(m_titleBar, &ArmisticeTitleBar::maximizeClicked, this, [this]() {
-        if (isMaximized()) ArmisticeAnim::unmaximize(this);
-        else               ArmisticeAnim::maximize(this);
-    });
-    connect(m_titleBar, &ArmisticeTitleBar::closeClicked, this, [this]() {
-        ArmisticeAnim::closeFade(this);   // fade-to-void, mirror of minimize
-    });
 
     /* -- Content: sidebar + canvas -- */
     QWidget *content = new QWidget;
@@ -103,28 +93,13 @@ WeaverStudio::WeaverStudio(QWidget *parent)
     /* Centered identity sigil -- hash-derived procedural glyph for RETICULUM */
     sideLayout->addWidget(new Armistice::ArmisticeIdentityHeader("ARANEA WEAVER", LAT));
 
-    const QString selectionEdge = toHex(Armistice::blend(Palette::SERAPH, identityC1, 0.44));
     const auto makeButton = [&](const QString& label, const QString& hint, bool primary = false) {
         auto *button = new QPushButton(label);
         button->setMinimumHeight(36);
         button->setCursor(Qt::PointingHandCursor);
         button->setToolTip(hint);
         if (!highContrast) {
-            const QColor surface = primary ? Armistice::blend(Palette::SERAPH, identityC1, 0.14)
-                                           : Palette::SERAPH;
-            button->setStyleSheet(QStringLiteral(
-                "QPushButton { font-family:'Inter','Segoe UI'; font-size:12px; font-weight:%1; letter-spacing:0.25px;"
-                " color:%2; background:%3; border:1px solid %4; border-radius:3px; padding:5px 10px; }"
-                "QPushButton:hover { background:%5; }"
-                "QPushButton:checked { color:%6; border-color:%7; }"
-                "QPushButton:pressed { background:%8; }"
-                "QPushButton:focus { border-color:%9; }")
-                .arg(primary ? QStringLiteral("700") : QStringLiteral("600"),
-                     toHex(Palette::PRUINA), toHex(surface),
-                     primary ? selectionEdge : toHex(Palette::EIGENGRAU),
-                     toHex(Armistice::blend(surface, identityC1, 0.10)),
-                     toHex(identityC1), selectionEdge,
-                     toHex(Armistice::blend(surface, identityC1, 0.19)), focus));
+            button->setStyleSheet(Armistice::segmentedButtonCss(identityC1, focus, primary));
         }
         return button;
     };
@@ -198,10 +173,7 @@ WeaverStudio::WeaverStudio(QWidget *parent)
     status->addWidget(new Armistice::ArmisticeSectionLabel(tr("STATUS")), 1);
     m_phaseLabel = new QLabel("IDLE");
     m_phaseLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    m_phaseLabel->setStyleSheet(QString(
-        "font-family: 'Inter', 'Segoe UI'; font-size: 11px; font-weight: 700; "
-        "letter-spacing: 2px; color: %1; background: transparent;"
-    ).arg(Armistice::toHex(Armistice::Palette::VENENUM)));
+    Armistice::ArmisticeStatusBar::setPhaseColor(m_phaseLabel, Armistice::Palette::VENENUM);
     status->addWidget(m_phaseLabel);
     sideLayout->addLayout(status);
 
@@ -386,10 +358,7 @@ void WeaverStudio::onWebUpdated()
 void WeaverStudio::onBuildComplete()
 {
     m_phaseLabel->setText("COMPLETE");
-    m_phaseLabel->setStyleSheet(QString(
-        "font-family: 'Inter', 'Segoe UI'; font-size: 11px; font-weight: 700; "
-        "letter-spacing: 2px; color: %1; background: transparent;"
-    ).arg(Armistice::toHex(Armistice::Palette::OPHANIM)));
+    Armistice::ArmisticeStatusBar::setPhaseColor(m_phaseLabel, Armistice::Palette::OPHANIM);
 }
 
 void WeaverStudio::onParamsChanged(WebFamily family, const WebRecipe &r, const QString &hashHex)
@@ -422,10 +391,7 @@ void WeaverStudio::onParamsChanged(WebFamily family, const WebRecipe &r, const Q
     m_metaLabel->setToolTip(meta);
 
     /* Reset phase label color */
-    m_phaseLabel->setStyleSheet(QString(
-        "font-family: 'Inter', 'Segoe UI'; font-size: 11px; font-weight: 700; "
-        "letter-spacing: 2px; color: %1; background: transparent;"
-    ).arg(Armistice::toHex(Armistice::Palette::VENENUM)));
+    Armistice::ArmisticeStatusBar::setPhaseColor(m_phaseLabel, Armistice::Palette::VENENUM);
 }
 
 void WeaverStudio::exportPng()
@@ -449,8 +415,8 @@ void WeaverStudio::exportPng()
     QString safeName = seed.toUpper();
     safeName.replace(QRegularExpression("[^A-Za-z0-9_-]"), "_");
 
-    QString timestamp = QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss_zzz");
-    QString path = QString("%1/SILK_%2_%3.png").arg(artifactDir, safeName, timestamp);
+    const QString path = QDir(artifactDir).filePath(
+        Armistice::exportPngName(QStringLiteral("SILK"), safeName));
 
     if (m_canvas->exportPng(path)) {
         m_phaseLabel->setText(tr("PNG saved"));
@@ -471,21 +437,6 @@ void WeaverStudio::keyPressEvent(QKeyEvent *event)
         return;
     }
     switch (event->key()) {
-    case Qt::Key_X:
-        if (event->modifiers()!=Qt::NoModifier || m_seedInput->hasFocus()) break;
-        close();
-        return;
-    case Qt::Key_Escape: {
-        qint64 now = QDateTime::currentMSecsSinceEpoch();
-        if (now - m_lastEscTime < 500) close();
-        m_lastEscTime = now;
-        return;
-    }
-    case Qt::Key_F:
-    case Qt::Key_F11:
-        if (isMaximized()) showNormal();
-        else showMaximized();
-        return;
     case Qt::Key_Return:
     case Qt::Key_Enter:
         if (!m_seedInput->hasFocus()) spinWeb();
@@ -493,48 +444,3 @@ void WeaverStudio::keyPressEvent(QKeyEvent *event)
     }
     QMainWindow::keyPressEvent(event);
 }
-
-/* ================================================================ */
-/* NATIVE EVENT -- Frameless window resize                          */
-/* ================================================================ */
-
-#ifdef _WIN32
-bool WeaverStudio::nativeEvent(const QByteArray &eventType, void *message, qintptr *result)
-{
-    MSG *msg = static_cast<MSG *>(message);
-    if (msg->message == WM_NCHITTEST) {
-        POINT pt;
-        pt.x = GET_X_LPARAM(msg->lParam);
-        pt.y = GET_Y_LPARAM(msg->lParam);
-        ScreenToClient(msg->hwnd, &pt);
-
-        RECT rc;
-        GetClientRect(msg->hwnd, &rc);
-
-        const int bw = 4;
-        bool onEdge = (pt.x < bw || pt.x > rc.right - bw ||
-                       pt.y < bw || pt.y > rc.bottom - bw);
-
-        if (onEdge) {
-            if (pt.y < bw) {
-                if (pt.x < bw)            { *result = HTTOPLEFT;     return true; }
-                if (pt.x > rc.right - bw) { *result = HTTOPRIGHT;    return true; }
-                *result = HTTOP; return true;
-            }
-            if (pt.y > rc.bottom - bw) {
-                if (pt.x < bw)            { *result = HTBOTTOMLEFT;  return true; }
-                if (pt.x > rc.right - bw) { *result = HTBOTTOMRIGHT; return true; }
-                *result = HTBOTTOM; return true;
-            }
-            if (pt.x < bw)            { *result = HTLEFT;  return true; }
-            if (pt.x > rc.right - bw) { *result = HTRIGHT; return true; }
-        }
-
-        /* Everything inside the border: force HTCLIENT so Windows
-           never shows a resize cursor over content */
-        *result = HTCLIENT;
-        return true;
-    }
-    return QMainWindow::nativeEvent(eventType, msg, result);
-}
-#endif

@@ -53,14 +53,8 @@ int main(int argc, char *argv[]) {
     app.setStyleSheet(Armistice::mundaneCss());
     Armistice::Logger::init("ARANEA");
 
-    auto *launcher = new AraneaLauncher;
-
-    QObject::connect(launcher, &ArmisticeLauncher::launched,
-                     [](const QString &) {
-        auto *studio = new WeaverStudio;
-        studio->show();
+    AraneaLauncher launcher;
+    return Armistice::runApp(launcher, [](const QString&) {
+        return new WeaverStudio;
     });
-
-    launcher->show();
-    return app.exec();
 }
