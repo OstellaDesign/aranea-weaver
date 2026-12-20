@@ -296,7 +296,7 @@ WeaverStudio::WeaverStudio(QWidget *parent)
                         .arg(Armistice::toHex(Armistice::Palette::EIGENGRAU)));
     sideLayout->addWidget(div2);
 
-    m_btnExport = makeButton(tr("Save silk PNG"), tr("Save the current web as an image."));
+    m_btnExport = makeButton(tr("Export PNG"), tr("Export the current web as a PNG (Ctrl+E)."));
     connect(m_btnExport, &QPushButton::clicked, this, &WeaverStudio::exportPng);
     sideLayout->addWidget(m_btnExport);
 
