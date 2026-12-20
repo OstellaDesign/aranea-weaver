@@ -26,7 +26,7 @@ Open **Web physics** after weaving. **Breeze** bends individual strands, and **H
 
 ## Run on Windows
 
-Get the unsigned `aranea.exe` from the [v0.1.7 Windows x64 preview](https://github.com/OstellaDesign/aranea-weaver/releases/tag/v0.1.7). Place it in a writable folder and open it. The studio draws the web with Qt's software renderer.
+Get the unsigned `aranea.exe` from the [v0.1.8 Windows x64 preview](https://github.com/OstellaDesign/aranea-weaver/releases/tag/v0.1.8). Place it in a writable folder and open it. The studio draws the web with Qt's software renderer.
 
 1. Press **1** or choose **Initialize Sequence** to open the studio.
 2. Enter a seed and choose **Spin silk**, or press **Enter**. Choose **Normal** or **Turbo** to set the construction speed.
