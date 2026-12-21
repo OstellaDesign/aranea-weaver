@@ -1,4 +1,4 @@
-<a href="https://github.com/OstellaDesign/OstellaDesign/blob/main/gradus/reticulum.md"><img src="https://raw.githubusercontent.com/OstellaDesign/OstellaDesign/main/assets/gradus/reticulum.png" width="72" height="72" alt="RETICULUM · The Web" align="right"></a>
+<a href="https://github.com/OstellaDesign/OstellaDesign/blob/main/gradus/reticulum.md"><img src="assets/aranea-weaver.png" width="72" height="72" alt="Aranea Weaver app icon" align="right"></a>
 
 # ARANEA WEAVER
 
