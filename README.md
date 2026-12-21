@@ -1,12 +1,25 @@
-# Aranea Weaver
+<a href="https://github.com/OstellaDesign/OstellaDesign/blob/main/gradus/reticulum.md"><img src="https://raw.githubusercontent.com/OstellaDesign/OstellaDesign/main/assets/gradus/reticulum.png" width="72" height="72" alt="RETICULUM · The Web" align="right"></a>
+
+# ARANEA WEAVER
 
 Aranea Weaver turns text into animated spider-web drawings. A seed can produce an orb, a tent, a tangle, a funnel, or another of **30 procedural web forms**. Replay the weave at Normal or Turbo speed, experiment with the finished silk, inspect the web’s measurements, or export the canvas as a PNG.
+
+**[Download Aranea Weaver for Windows x64](https://github.com/OstellaDesign/aranea-weaver/releases/latest/download/aranea.exe)** · [Release notes, source, and checksums](https://github.com/OstellaDesign/aranea-weaver/releases/latest)
 
 [Watch Aranea Weaver in action](https://ostella.design/applications/aranea/)
 
 ![Aranea Weaver Studio with the Web physics panel beside a restored pink Cedar17 tent web](docs/images/aranea-physics.png)
 
 *The `Cedar17` web after **Restore threads**, with Breeze and Humidity visible.*
+
+## Run on Windows
+
+Save `aranea.exe` in a writable folder and open it. Press **1** or choose **Initialize Sequence** to open the studio. Aranea Weaver draws the web with Qt’s software renderer.
+
+The executable is unsigned. To check your download, run `Get-FileHash .\aranea.exe -Algorithm SHA256` in PowerShell from the download folder and compare the result with [SHA256SUMS.txt](https://github.com/OstellaDesign/aranea-weaver/releases/latest/download/SHA256SUMS.txt).
+
+1. Enter a seed and choose **Spin silk**, or press **Enter**. Choose **Normal** or **Turbo** to set the construction speed.
+2. Choose **Export PNG** or press **Ctrl+E** to export the canvas at its display pixel density. Find exported images in `data/exports/CANON/MATERIA/FORGE/ARANEA` beside the executable.
 
 ## The math behind the webs
 
@@ -26,22 +39,16 @@ Open **Web physics** after weaving. **Breeze** bends individual strands, and **H
 
 *Right-click a thread to cut it. The panel reports the cut and shows when the surrounding silk compensates.*
 
-## Run on Windows
+## Build from source
 
-Get the unsigned `aranea.exe` from the [v0.1.8 Windows x64 preview](https://github.com/OstellaDesign/aranea-weaver/releases/tag/v0.1.8). Place it in a writable folder and open it. The studio draws the web with Qt's software renderer.
-
-1. Press **1** or choose **Initialize Sequence** to open the studio.
-2. Enter a seed and choose **Spin silk**, or press **Enter**. Choose **Normal** or **Turbo** to set the construction speed.
-3. Choose **Export PNG** or press **Ctrl+E** to export the canvas at its display pixel density. Images are written to `data/exports/CANON/MATERIA/FORGE/ARANEA` beside the executable.
-
-Source, dependency source, and SHA-256 checksums are attached to the release. See [build instructions](build.md) for rebuilding and running the geometry checks.
+See the [Windows build guide](build.md) for dependencies, compilation, and tests.
 
 ## Gradus identity
 
-**RETICULUM · The Web.** Aranea belongs here because it builds a form from connections. Individual strands become spokes, loops, and a complete web. [Explore the Gradus identities](https://github.com/OstellaDesign#gradus-identities)
+**[RETICULUM](https://github.com/OstellaDesign/OstellaDesign/blob/main/gradus/reticulum.md) · The Web.** Individual strands become spokes, loops, and a complete web.
 
 ## About this project
 
-I’m a graphic designer by trade, and I vibe-coded Aranea Weaver with AI assistance as a hobby. I made it to explore what a word can look like when it becomes a web. This is a preview, and constructive feedback and bug reports are welcome.
+I’m a graphic designer who builds software as a hobby with AI assistance. Try it on your own setup before relying on it for important work. Bug reports and constructive feedback are welcome.
 
-By **OstellaDesign**. First-party code is available under GPL-3.0-or-later. See the [license](LICENSE) and [third-party notices](third_party/index.md).
+Made by **OstellaDesign**. First-party code is available under [GPL-3.0-or-later](LICENSE). [Third-party notices](third_party/index.md)
